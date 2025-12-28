@@ -1,6 +1,6 @@
 import gleam/http.{Get}
-import infra/web/view/home as home_view
 import lustre/element
+import skyblock/infra/web/view/home as home_view
 import wisp
 
 pub fn route(req: wisp.Request) -> wisp.Response {

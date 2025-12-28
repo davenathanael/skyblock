@@ -1,6 +1,6 @@
-import infra/web/view/layout
 import lustre/element.{type Element}
 import lustre/element/html
+import skyblock/infra/web/view/layout
 
 pub fn home() -> Element(a) {
   layout.layout(

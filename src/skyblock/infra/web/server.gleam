@@ -1,6 +1,6 @@
 import gleam/erlang/process
-import infra/web/router
 import mist
+import skyblock/infra/web/router
 import wisp.{type Request, type Response}
 import wisp/wisp_mist
 
