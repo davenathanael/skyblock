@@ -1,5 +1,5 @@
-import gleam/io
+import infra/web/server
 
-pub fn main() -> Nil {
-  io.println("Hello from skyblock!")
+pub fn main() {
+  server.start()
 }
