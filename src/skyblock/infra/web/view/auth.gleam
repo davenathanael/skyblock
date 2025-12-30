@@ -4,6 +4,7 @@ import lustre/attribute as attr
 import lustre/element
 import lustre/element/html
 import skyblock/core/core
+import skyblock/infra/web/view/layout
 
 pub fn sign_in_page(form: form.Form(core.SignIn)) -> element.Element(a) {
   html.main([], [
@@ -21,6 +22,7 @@ pub fn sign_in_page(form: form.Form(core.SignIn)) -> element.Element(a) {
       ],
     ),
   ])
+  |> layout.layout
 }
 
 pub fn sign_up_page(form: form.Form(core.SignUp)) -> element.Element(a) {
@@ -46,6 +48,7 @@ pub fn sign_up_page(form: form.Form(core.SignUp)) -> element.Element(a) {
       ],
     ),
   ])
+  |> layout.layout
 }
 
 fn field_input(
