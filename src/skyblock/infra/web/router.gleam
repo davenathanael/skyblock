@@ -9,6 +9,7 @@ import skyblock/core/core
 import skyblock/infra/db
 import skyblock/infra/pg/pg
 import skyblock/infra/pg/sql
+import skyblock/infra/web/session
 import skyblock/infra/web/view/auth as auth_view
 import skyblock/infra/web/view/home as home_view
 import skyblock/infra/web/web
@@ -21,6 +22,7 @@ pub fn route(req: wisp.Request, ctx: web.Context) -> wisp.Response {
     ["auth", "signin"], Post -> sign_in_post(req, ctx)
     ["auth", "signup"], Get -> sign_up_get(req, ctx)
     ["auth", "signup"], Post -> sign_up_post(req, ctx)
+    ["auth", "signout"], Get -> sign_out_get(req, ctx)
     [], _ -> home(req, ctx)
     _, _ -> wisp.not_found()
   }
@@ -30,67 +32,49 @@ fn sign_in_post(req: wisp.Request, ctx: web.Context) -> wisp.Response {
   use formdata <- wisp.require_form(req)
   let values = sign_in_form() |> form.add_values(formdata.values)
 
-  case form.run(values) {
-    Error(values) -> values |> echo |> auth_view.sign_in_page |> render_html
-    Ok(core.SignIn(email:, password:)) -> {
-      case sql.get_user_by_email(ctx.get_db(), email) |> pg.get_one {
-        Error(_) -> wisp.bad_request("Invalid email or password")
-        Ok(option.None) -> wisp.bad_request("User not found")
-        Ok(option.Some(user)) -> {
-          case argus.verify(user.hashed_password, password) {
-            Ok(True) -> wisp.ok() |> wisp.string_body("Signed in successfully!")
-            Ok(False) -> wisp.bad_request("Invalid credentials")
-            Error(err) -> {
-              wisp.log_error(err |> string.inspect)
-              wisp.bad_request("Unexpected error during authentication")
-            }
-          }
-        }
+  let res = {
+    let values_or_render_error =
+      form.run(values)
+      |> result.map_error(fn(values) {
+        values |> auth_view.sign_in_page |> render_html
+      })
+    use core.SignIn(email:, password:) <- result.try(values_or_render_error)
+
+    let user_by_email_or_error =
+      sql.get_user_by_email(ctx.get_db(), email)
+      |> pg.must_get_one
+      |> result.map_error(fn(err) {
+        wisp.log_error(err |> string.inspect)
+        wisp.bad_request("Error retrieving user")
+      })
+
+    use user <- result.try(user_by_email_or_error)
+
+    let password_verified_or_error = case
+      argus.verify(user.hashed_password, password)
+    {
+      Ok(True) -> Ok(Nil)
+      Ok(False) -> Error(wisp.bad_request("Invalid credentials"))
+      Error(err) -> {
+        wisp.log_error(err |> string.inspect)
+        Error(wisp.bad_request("Unexpected error during authentication"))
       }
     }
+
+    use _ <- result.try(password_verified_or_error)
+
+    let user_id = uuid.to_string(user.id)
+    wisp.log_info("User signed in: " <> user_id)
+
+    wisp.ok()
+    |> wisp.string_body("Signed in successfully!")
+    |> session.set_user_id(req, user_id)
+    |> Ok
   }
-}
 
-fn sign_up_post_2(req: wisp.Request, ctx: web.Context) -> wisp.Response {
-  use formdata <- wisp.require_form(req)
-  let values = sign_up_form() |> form.add_values(formdata.values)
-
-  case form.run(values) {
-    Error(error_form) -> error_form |> auth_view.sign_up_page |> render_html
-    Ok(core.SignUp(email:, name:, password:, repeat_password: _)) -> {
-      case is_email_available_to_use(ctx.get_db(), email) {
-        Error(err) -> {
-          wisp.log_error(err)
-          wisp.bad_request("Email not available to use")
-        }
-        Ok(False) -> wisp.bad_request("Email not available to use")
-        Ok(True) ->
-          case argus.hash(argus.hasher(), password, argus.gen_salt()) {
-            Error(err) -> {
-              wisp.log_error(err |> string.inspect)
-              wisp.bad_request("Error hashing password")
-            }
-            Ok(argus.Hashes(encoded_hash:, raw_hash: _)) -> {
-              case
-                sql.insert_user(ctx.get_db(), email, name, encoded_hash)
-                |> pg.must_get_one
-              {
-                Error(err) -> {
-                  wisp.log_error(err |> string.inspect)
-                  wisp.bad_request("Error creating user")
-                }
-                Ok(user) ->
-                  wisp.ok()
-                  |> wisp.string_body(
-                    "User "
-                    <> uuid.to_string(user.id)
-                    <> " created successfully!",
-                  )
-              }
-            }
-          }
-      }
-    }
+  case res {
+    Ok(response) -> response
+    Error(response) -> response
   }
 }
 
@@ -138,10 +122,14 @@ fn sign_up_post(req: wisp.Request, ctx: web.Context) -> wisp.Response {
       })
 
     use user <- result.try(created_user_or_error)
+    let user_id = uuid.to_string(user.id)
 
-    wisp.log_info("User created: " <> uuid.to_string(user.id))
+    wisp.log_info("User created: " <> user_id)
 
-    wisp.ok() |> wisp.string_body("User created successfully!") |> Ok
+    wisp.ok()
+    |> wisp.string_body("User created successfully!")
+    |> session.set_user_id(req, user_id)
+    |> Ok
   }
 
   case res {
@@ -156,6 +144,12 @@ fn sign_in_get(_req: wisp.Request, _ctx: web.Context) -> wisp.Response {
 
 fn sign_up_get(_req: wisp.Request, _ctx: web.Context) -> wisp.Response {
   sign_up_form() |> auth_view.sign_up_page |> render_html
+}
+
+fn sign_out_get(req: wisp.Request, _ctx: web.Context) -> wisp.Response {
+  wisp.ok()
+  |> wisp.string_body("Signed out successfully!")
+  |> session.reset_session(req)
 }
 
 fn home(_req: wisp.Request, _ctx: web.Context) -> wisp.Response {
